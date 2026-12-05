@@ -12,7 +12,7 @@ from sam3_lora.data.transforms import cxcywh_to_xyxy
 class Prediction:
     boxes: torch.Tensor  # normalized cxcywh, never silently treated as xyxy
     scores: torch.Tensor
-    masks: torch.Tensor  # boolean, model-output resolution
+    masks: torch.Tensor  # boolean, requested output resolution
 
 
 def joint_scores(logits, presence=None):
@@ -40,12 +40,27 @@ def mask_nms(masks, scores, threshold):
     return torch.stack(keep)
 
 
+def binary_masks(logits, size):
+    if size is None or tuple(logits.shape[-2:]) == tuple(size):
+        return logits > 0
+    masks = torch.empty((len(logits), *size), dtype=torch.bool, device=logits.device)
+    for index, mask in enumerate(logits):
+        # Upsample one logit plane at a time so HD frames fit in memory.
+        plane = F.interpolate(
+            mask[None, None].float(), size=size, mode="bilinear", align_corners=False
+        )
+        masks[index] = plane[0, 0] > 0
+    return masks
+
+
+@torch.no_grad()
 def postprocess(
     logits,
     boxes,
     masks,
     *,
     presence=None,
+    output_size=None,
     threshold=0.3,
     nms_iou=0.7,
     max_detections=100,
@@ -57,23 +72,27 @@ def postprocess(
         raise ValueError("Score and NMS thresholds must be in [0, 1]")
     scores = joint_scores(logits, presence)
     keep = scores > threshold
-    scores, boxes, masks = scores[keep], boxes[keep], masks[keep] > 0
-    if merge and len(scores):
+    scores, boxes, masks = scores[keep], boxes[keep], masks[keep]
+    if merge:
         from sam3_lora.evaluation.masks import merge_overlapping_masks
 
         masks, scores, boxes = merge_overlapping_masks(
-            masks.cpu(), scores.cpu(), boxes.cpu(), iou_threshold=merge_iou, dilate=merge_dilate
+            binary_masks(masks, output_size).cpu(),
+            scores.cpu(),
+            boxes.cpu(),
+            iou_threshold=merge_iou,
+            dilate=merge_dilate,
         )
-    elif len(scores):
-        selected = mask_nms(masks, scores, nms_iou)
-        masks, scores, boxes = masks[selected], scores[selected], boxes[selected]
-    selected = scores.argsort(descending=True)
+        selected = scores.argsort(descending=True)
+    else:
+        selected = mask_nms(masks > 0, scores, nms_iou)
     if max_detections > 0:
         selected = selected[:max_detections]
+    masks = masks[selected] if merge else binary_masks(masks[selected], output_size)
     return Prediction(
         boxes[selected].detach().cpu(),
         scores[selected].detach().cpu(),
-        masks[selected].detach().cpu(),
+        masks.detach().cpu(),
     )
 
 
@@ -82,6 +101,8 @@ def pixel_output(prediction, original_size):
     boxes = cxcywh_to_xyxy(prediction.boxes) * torch.tensor([width, height, width, height])
     boxes[:, 0::2].clamp_(0, width)
     boxes[:, 1::2].clamp_(0, height)
+    if tuple(prediction.masks.shape[-2:]) == (height, width):
+        return boxes, prediction.masks
     masks = (
         F.interpolate(prediction.masks[:, None].float(), size=(height, width), mode="nearest")[
             :, 0

@@ -5,13 +5,14 @@ from pathlib import Path
 
 import torch
 from torch import nn
+from torch.nn.utils import parametrize
 
 from sam3_lora.adapters import (
     AdapterInjector,
     LoRAConfig,
-    LoRALinear,
     adapter_state_dict,
     apply_lora_to_model,
+    get_lora_parameters,
     load_adapter_state,
     load_lora_weights,
     merge_lora_linears,
@@ -19,6 +20,7 @@ from sam3_lora.adapters import (
     save_lora_weights,
 )
 from tests.helpers import adapted, tiny_model
+from tests.runtime_fixtures import lightweight_vendor
 
 
 class AdapterTests(unittest.TestCase):
@@ -31,8 +33,8 @@ class AdapterTests(unittest.TestCase):
         apply_lora_to_model(model, LoRAConfig(rank=2, target_modules=("proj",)))
         x = torch.randn(2, 2, dtype=torch.float64)
         torch.testing.assert_close(model(x), base(x))
-        self.assertEqual(model.proj.lora.lora_A.dtype, torch.float64)
-        self.assertFalse(model.proj.original_layer.weight.requires_grad)
+        self.assertEqual(get_lora_parameters(model)[0].dtype, torch.float64)
+        self.assertFalse(model.proj.parametrizations.weight.original.requires_grad)
 
     def test_attention_masks_and_layout(self):
         for batch_first in (True, False):
@@ -79,14 +81,15 @@ class AdapterTests(unittest.TestCase):
         )
         mask = torch.ones(3, 3, dtype=torch.bool).triu(1)
         torch.testing.assert_close(
-            model.attn(q, q, q, is_causal=True)[0],
+            model.attn(q, q, q, attn_mask=mask, is_causal=True, need_weights=False)[0],
             base.attn(q, q, q, attn_mask=mask, need_weights=False)[0],
         )
 
-    def test_unbatched_fails_explicitly(self):
-        model = adapted(True)
-        with self.assertRaisesRegex(ValueError, "3-D"):
-            model.attn(*(torch.zeros(3, 8),) * 3)
+    def test_unbatched_attention_uses_native_forward(self):
+        base = tiny_model(True)
+        model = apply_lora_to_model(copy.deepcopy(base), LoRAConfig(target_modules=("all",)))
+        q = torch.randn(3, 8)
+        torch.testing.assert_close(model.attn(q, q, q)[0], base.attn(q, q, q)[0])
 
     def test_lora_gradients_and_base_freezing(self):
         model = adapted(True)
@@ -95,7 +98,7 @@ class AdapterTests(unittest.TestCase):
         for name, p in model.named_parameters():
             if "lora_B" in name:
                 self.assertGreater(float(p.grad.abs().sum()), 0)
-            elif ".lora." not in name:
+            elif not p.requires_grad:
                 self.assertIsNone(p.grad)
 
     def test_merge_parity_state_keys_dtype(self):
@@ -124,7 +127,8 @@ class AdapterTests(unittest.TestCase):
 
     def test_flat_checkpoint_roundtrip(self):
         model = adapted()
-        model.proj.lora.lora_B.data.fill_(0.5)
+        with torch.no_grad():
+            get_lora_parameters(model)[1].fill_(0.5)
         with tempfile.TemporaryDirectory() as temp:
             path = Path(temp) / "weights.pt"
             save_lora_weights(model, path)
@@ -161,15 +165,72 @@ class AdapterTests(unittest.TestCase):
         model.vision_backbone.qkv = nn.Linear(8, 24)
         model.language_backbone.qkv = nn.Linear(8, 24)
         apply_lora_to_model(model, LoRAConfig(rank=2, target_modules=("qkv",)))
-        self.assertIsInstance(model.vision_backbone.qkv, LoRALinear)
-        self.assertIsInstance(model.language_backbone.qkv, nn.Linear)
+        self.assertTrue(parametrize.is_parametrized(model.vision_backbone.qkv, "weight"))
+        self.assertFalse(parametrize.is_parametrized(model.language_backbone.qkv))
         self.assertEqual(model.sam3_lora_report.linear_modules, ("vision_backbone.qkv",))
 
-    def test_unsupported_attention_rejected(self):
+    def test_separate_projection_dimensions(self):
         model = nn.Module()
         model.attn = nn.MultiheadAttention(8, 2, kdim=4)
-        with self.assertRaisesRegex(ValueError, "Unsupported"):
-            AdapterInjector(LoRAConfig(target_modules=("all",))).apply(model)
+        base = copy.deepcopy(model)
+        AdapterInjector(LoRAConfig(target_modules=("all",))).apply(model)
+        q, k = torch.randn(3, 1, 8), torch.randn(3, 1, 4)
+        torch.testing.assert_close(model.attn(q, k, q)[0], base.attn(q, k, q)[0])
+        self.assertEqual(len(get_lora_parameters(model)), 8)
+
+    def test_vendor_attention_projections_affect_output_and_receive_gradients(self):
+        with lightweight_vendor():
+            from sam3.model.model_misc import MultiheadAttention
+
+            q = torch.randn(2, 3, 16)
+            kv = torch.randn(2, 5, 16)
+            bias = torch.randn(2, 2, 3, 5)
+            for proj in ("q_proj", "k_proj", "v_proj", "out_proj"):
+                with self.subTest(projection=proj):
+                    model = nn.Module()
+                    model.attn = MultiheadAttention(16, 2, batch_first=True)
+                    keys = set(model.state_dict())
+
+                    def run():
+                        return model.attn(q, kv, kv, attn_bias=bias)[0]
+
+                    expected = run().detach()
+                    apply_lora_to_model(model, LoRAConfig(rank=2, target_modules=(proj,)))
+                    self.assertIsInstance(model.attn, MultiheadAttention)
+                    torch.testing.assert_close(run(), expected)
+                    a, b = get_lora_parameters(model)
+                    run().square().sum().backward()
+                    self.assertGreater(b.grad.abs().sum().item(), 0)
+                    state = {
+                        f"attn.{proj}.lora.lora_A": a.detach().clone(),
+                        f"attn.{proj}.lora.lora_B": torch.randn_like(b),
+                    }
+                    load_adapter_state(model, state)
+                    changed = run().detach()
+                    self.assertFalse(torch.allclose(changed, expected))
+                    self.assertEqual(merge_lora_linears(model), 1)
+                    self.assertEqual(set(model.state_dict()), keys)
+                    torch.testing.assert_close(run(), changed)
+
+    def test_scoring_head_can_be_disabled_independently(self):
+        model = nn.Module()
+        model.transformer = nn.Module()
+        model.transformer.decoder = nn.Linear(2, 2)
+        model.dot_prod_scoring = nn.Module()
+        model.dot_prod_scoring.hs_proj = nn.Linear(2, 2)
+        apply_lora_to_model(model, LoRAConfig(target_modules=("all",), apply_to_scoring_head=False))
+        self.assertEqual(model.sam3_lora_report.linear_modules, ("transformer.decoder",))
+
+    def test_dropout_merge_uses_full_delta_even_in_train_mode(self):
+        model = tiny_model(True)
+        apply_lora_to_model(model, LoRAConfig(rank=2, dropout=0.5, target_modules=("all",)))
+        for b in get_lora_parameters(model)[1::2]:
+            nn.init.normal_(b)
+        q = torch.randn(2, 3, 8)
+        expected = model.eval().attn(q, q, q)[0]
+        model.train()
+        merge_lora_linears(model)
+        torch.testing.assert_close(model.eval().attn(q, q, q)[0], expected)
 
     def test_invalid_config(self):
         for options in (

@@ -10,9 +10,9 @@ defaults:
 # Paths Configuration (Change this to your own paths)
 # ============================================================================
 paths:
-  dataset_root: /workspace/data
-  experiment_log_dir: /workspace/outputs/sam3_lora_minimal
-  bpe_path: sam3/assets/bpe_simple_vocab_16e6.txt.gz
+  dataset_root: data
+  experiment_log_dir: outputs/sam3_lora_minimal
+  bpe_path: vendor/sam3/sam3/assets/bpe_simple_vocab_16e6.txt.gz
 
 # ============================================================================
 # LoRA Configuration

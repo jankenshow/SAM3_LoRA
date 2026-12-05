@@ -2,6 +2,7 @@ model:
   checkpoint_path: weights/sam3.pt
   allow_download: false
 lora:
+  scope: detector
   rank: 8
   alpha: 16
   dropout: 0.0
@@ -17,6 +18,7 @@ lora:
   apply_to_detr_encoder: true
   apply_to_detr_decoder: true
   apply_to_mask_decoder: false
+  apply_to_scoring_head: false
 training:
   num_negatives: 3
   data_format: coco

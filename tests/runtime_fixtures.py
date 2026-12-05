@@ -1,7 +1,6 @@
 """Load exact vendored data contracts without importing its model-builder entrypoint.
 
-Only CPU dataclasses/collation and output-container code execute. This fixture
-is deliberately not evidence that the complete SAM3 runtime works on this Mac.
+Tests exercise CPU dataclasses, collation and individual model layers.
 """
 
 import ast
@@ -18,7 +17,7 @@ def lightweight_vendor():
     modules = {}
     for name in ["sam3", "sam3.model", "sam3.train", "sam3.train.data"]:
         module = ModuleType(name)
-        module.__path__ = []
+        module.__path__ = [str(VENDOR.joinpath(*name.split(".")[1:]))]
         modules[name] = module
     original = {
         name: module
@@ -63,7 +62,7 @@ from typing_extensions import override
             {"InferenceMetadata", "FindQuery", "FindQueryLoaded", "Object", "Image", "Datapoint"},
         )
         load("sam3.train.data.collator", "train/data/collator.py")
-        output = load("sam3.model.model_misc", "model/model_misc.py", {"SAM3Output"})
+        output = load("sam3.model.model_misc", "model/model_misc.py")
         yield output.SAM3Output
     finally:
         for name in list(sys.modules):

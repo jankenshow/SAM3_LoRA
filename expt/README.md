@@ -8,7 +8,9 @@
 | prototypes/ | toy model、旧src構成、旧パッケージ構成、旧設定 |
 | legacy/ | 旧推論・比較・データ準備 |
 | diagnostics/ | 実モデルを必要とする旧調査スクリプト |
-| launchers/ | 環境固有パスを持つ旧シェル／YAML起動例 |
+| launchers/ | 旧シェルスクリプト・YAML設定例 |
+
+実験例の相対パスはリポジトリのルートが基準です。COCO データは `data/train/`、`data/valid/` に配置します。実験用の依存も使う場合は、第1章で作成した仮想環境で `python -m pip install -e '.[runtime,experiment]'` を実行します。
 
 これらを一括実行しないでください。重いモデル構築や学習、古いAPI・パスを含みます。移動したためそのままでは動かないものもあり、現行CLIの動作保証には含めません。特に旧 `SAM3TrainerNative` をimportする診断コードは、そのクラスを新しいroot入口から取得できません。再利用する場合は現行のTrainingApplication・data/bridgeへ用途別に移植します。
 

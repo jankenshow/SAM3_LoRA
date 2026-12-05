@@ -14,7 +14,7 @@ python -m sam3_lora infer --config configs/base_config.yaml \
   --output outputs/inference/result.png
 ```
 
-各引用文字列が1つのプロンプトです。Python APIは `sam3_lora.inference.session.InferenceSession` を使います。1セッションでモデルを保持して複数画像を処理できます。現在の `predict` は各プロンプトについてforwardを行います。画像・テキスト特徴キャッシュによる最適化は追加していません。
+各引用文字列が1つのプロンプトです。Python APIは `sam3_lora.inference.session.InferenceSession` を使います。1セッションでモデルを保持して複数画像を処理できます。差分重みはセッション作成時に統合します。`predict` は画像1枚に全プロンプトをまとめて1回の forward で処理し、入力順で結果を返します。
 
 `--weights` を省略すると設定のoutput_dir内のbest差分重みを使います。入力解像度は `--resolution 1008` が標準です。別解像度に対応するかは使用モデル側の制約を確認してください。`auto` はCUDAがあればCUDA、なければCPUです。実モデルをCPUで快適に動かせるという意味ではありません。
 
@@ -32,7 +32,7 @@ python -m sam3_lora infer --config configs/base_config.yaml \
 | result.json | プロンプトごとのboxes・scores・マスクPNG名 |
 | result_prompt0_mask0.png 等 | 元画像サイズの二値マスク（0/255） |
 
-公開推論結果のbboxは元画像のピクセル単位 **xyxy** です。内部の `Prediction.boxes` とデータセットのbboxは正規化 **cxcywh** です。`pixel_output` が明示的に変換し、画像範囲へclipします。内部マスクから元画像への変換はnearestです。
+公開推論結果のbboxは元画像のピクセル単位 **xyxy** です。内部の `Prediction.boxes` とデータセットのbboxは正規化 **cxcywh** です。`pixel_output` が明示的に変換し、画像範囲へclipします。NMS はモデル出力の解像度で行い、採用したマスクのロジットを元画像サイズへ双線形補間してから 0 で二値化します。
 
 `--boundingbox true`、`--score false`、`--no-masks` は重ね描画を調整します。`--no-masks` を付けても個別マスクPNGとJSONは保存します。表示設定と推論・結果保存を混同しないようにしています。
 

@@ -1,4 +1,5 @@
 import json
+from collections import OrderedDict
 from pathlib import Path
 
 import torch
@@ -14,8 +15,7 @@ def tiny_model(attention=False, dtype=torch.float32):
     if attention:
         model.attn = nn.MultiheadAttention(8, 2, batch_first=True, dtype=dtype)
     else:
-        model.proj = nn.Linear(2, 1, dtype=dtype)
-        model.forward = lambda x: model.proj(x)
+        model = nn.Sequential(OrderedDict(proj=nn.Linear(2, 1, dtype=dtype)))
     return model
 
 
@@ -49,4 +49,14 @@ def make_coco(directory, count=3):
         ],
     }
     (directory / "_annotations.coco.json").write_text(json.dumps(data))
+    return data
+
+
+def make_video_coco(directory):
+    data = make_coco(directory, count=3)
+    for i, image in enumerate(data["images"]):
+        image.update(video_id=1, frame_id=i)
+    for ann in data["annotations"]:
+        ann.update(track_id=17, category_id=3)
+    (Path(directory) / "_annotations.coco.json").write_text(json.dumps(data))
     return data

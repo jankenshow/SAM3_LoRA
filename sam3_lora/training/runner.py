@@ -5,7 +5,10 @@ import logging
 import math
 import os
 import random
+from contextlib import nullcontext
 from dataclasses import asdict
+from functools import partial
+from operator import call
 from pathlib import Path
 
 import numpy as np
@@ -14,10 +17,11 @@ import yaml
 from torch import distributed as dist
 from torch.utils.data import DataLoader, DistributedSampler, Sampler
 
-from sam3_lora.adapters import save_lora_weights
+from sam3_lora.adapters import get_lora_parameters, save_lora_weights
 from sam3_lora.config import validate_training_config
 from sam3_lora.data.bridge import collate_samples
 from sam3_lora.data.dataset import build_dataset
+from sam3_lora.data.tracking import TrackingPairs, collate_tracking_pairs
 from sam3_lora.modeling import build_adapted_model
 from sam3_lora.utils.tensors import resolve_device
 
@@ -25,6 +29,7 @@ from .checkpoint import restore_training_state, save_training_state
 from .distributed import distributed_runtime, is_main_process
 from .engine import EpochEngine
 from .losses import SAM3LossStep
+from .tracker import TrackerTrainingObjective
 
 LOG = logging.getLogger(__name__)
 
@@ -72,14 +77,28 @@ class TrainingApplication:
         collate=collate_samples,
     ):
         self.config = validate_training_config(config)
+        self.scope = config.get("lora", {}).get("scope", "detector")
         self.model_factory, self.loss_factory = model_factory, loss_factory
         self.dataset_factory, self.collate = dataset_factory, collate
 
     def run(self, device="auto", resume=None):
         with distributed_runtime() as distributed:
-            return self._run(device, resume, distributed)
+            device = (
+                torch.device(f"cuda:{os.environ['LOCAL_RANK']}")
+                if distributed
+                else resolve_device(device)
+            )
+            if (
+                self.scope != "detector"
+                and device.type != "cuda"
+                and self.model_factory is build_adapted_model
+            ):
+                raise ValueError("Official SAM3 tracker training requires a CUDA device")
+            # The upstream tracker also uses implicit .cuda() transfers for stored memory.
+            with torch.cuda.device(device) if device.type == "cuda" else nullcontext():
+                return self._run(device, resume, distributed)
 
-    def _run(self, requested, resume, distributed):
+    def _run(self, device, resume, distributed):
         config, t = self.config, self.config["training"]
         output = Path(config["output"]["output_dir"])
         if not resume and any(
@@ -92,17 +111,16 @@ class TrainingApplication:
         random.seed(seed)
         np.random.seed(seed)
         torch.manual_seed(seed)
-        device = (
-            torch.device(f"cuda:{os.environ['LOCAL_RANK']}")
-            if distributed
-            else resolve_device(requested)
-        )
         if t.get("mixed_precision", "no") == "fp16" and device.type != "cuda":
             raise ValueError("fp16 training is supported only on CUDA")
         train = self.dataset_factory(config, t["data_dir"], "train")
         valid = self.dataset_factory(
             config, t["data_dir"], "valid"
         )  # Invalid/missing validation must not be hidden.
+        collate = self.collate
+        if self.scope != "detector":
+            train, valid = TrackingPairs(train), TrackingPairs(valid)
+            collate = partial(collate_tracking_pairs, with_detector=self.scope == "both")
         if not len(train) or not len(valid):
             raise ValueError("train and valid must both contain samples")
         train_sampler = DistributedSampler(train) if distributed else None
@@ -114,14 +132,25 @@ class TrainingApplication:
         options = dict(
             batch_size=t.get("batch_size", 1),
             num_workers=t.get("num_workers", 0),
-            collate_fn=self.collate,
+            collate_fn=collate,
             pin_memory=device.type == "cuda",
         )
         train_loader = DataLoader(
             train, sampler=train_sampler, shuffle=train_sampler is None, **options
         )
         valid_loader = DataLoader(valid, sampler=valid_sampler, shuffle=False, **options)
-        model = self.model_factory(config, "cpu").to(device)
+        original = self.model_factory(config, "cpu").to(device)
+        # Optimizer slots in existing checkpoints follow logical Q/K/V/out order.
+        parameters = (
+            get_lora_parameters(original)
+            if hasattr(original, "sam3_lora_report")
+            else [p for p in original.parameters() if p.requires_grad]
+        )
+        loss = self.loss_factory(device) if self.scope != "tracker" else None
+        model = original
+        if self.scope != "detector":
+            model = TrackerTrainingObjective(original, device, detector_loss=loss)
+            loss = call
         if distributed:
             model = torch.nn.parallel.DistributedDataParallel(
                 model,
@@ -131,7 +160,7 @@ class TrainingApplication:
                 ),
             )
         optimizer = torch.optim.AdamW(
-            [p for p in model.parameters() if p.requires_grad],
+            parameters,
             lr=float(t.get("learning_rate", 1e-4)),
             weight_decay=float(t.get("weight_decay", 0.01)),
             betas=(float(t.get("adam_beta1", 0.9)), float(t.get("adam_beta2", 0.999))),
@@ -141,7 +170,6 @@ class TrainingApplication:
         scheduler = make_scheduler(
             optimizer, t, math.ceil(len(train_loader) / accumulation) * t.get("num_epochs", 1)
         )
-        loss = self.loss_factory(device)
         engine = EpochEngine(
             model,
             optimizer,
@@ -162,12 +190,11 @@ class TrainingApplication:
         )
         start, best, bad_epochs = 0, float("inf"), 0
         if resume:
-            state = restore_training_state(resume, model, engine)
+            state = restore_training_state(resume, original, engine)
             start, best, bad_epochs = state["epoch"], state["best_loss"], state["bad_epochs"]
         if is_main_process():
             output.mkdir(parents=True, exist_ok=True)
             (output / "config.yaml").write_text(yaml.safe_dump(config, sort_keys=False))
-            original = model.module if distributed else model
             if hasattr(original, "sam3_lora_report"):
                 (output / "injection.json").write_text(
                     json.dumps(asdict(original.sam3_lora_report), indent=2)
@@ -182,12 +209,11 @@ class TrainingApplication:
                 best = val_loss
             bad_epochs = 0 if improved else bad_epochs + 1
             if is_main_process():
-                original = model.module if distributed else model
                 save_lora_weights(original, output / "last_lora_weights.pt")
                 if improved:
                     save_lora_weights(original, output / "best_lora_weights.pt")
                 save_training_state(
-                    output / "training_state.pt", model, engine, epoch + 1, best, bad_epochs
+                    output / "training_state.pt", original, engine, epoch + 1, best, bad_epochs
                 )
                 with (output / "history.jsonl").open("a") as stream:
                     stream.write(

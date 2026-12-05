@@ -49,7 +49,7 @@ def load_lora_model(config_path, weights_path, device='cuda'):
         device=device,
         compile=False,
         load_from_HF=True,
-        bpe_path="sam3/assets/bpe_simple_vocab_16e6.txt.gz",
+        bpe_path="vendor/sam3/sam3/assets/bpe_simple_vocab_16e6.txt.gz",
         eval_mode=True
     )
 
@@ -85,7 +85,7 @@ def load_base_model(device='cuda'):
         device=device,
         compile=False,
         load_from_HF=True,
-        bpe_path="sam3/assets/bpe_simple_vocab_16e6.txt.gz",
+        bpe_path="vendor/sam3/sam3/assets/bpe_simple_vocab_16e6.txt.gz",
         eval_mode=True
     )
     model.to(device)

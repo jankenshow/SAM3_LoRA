@@ -1,9 +1,9 @@
 {
   "date": "2026-11-22",
-  "project": "src/SAM3_LoRA",
+  "project": "SAM3_LoRA",
   "python": "3.12.2",
   "unit_tests": {
-    "runner": "../sam3_pytroch/.venv/bin/python -m unittest discover -s tests -v",
+    "runner": "python -m unittest discover -s tests -v",
     "passed": 54,
     "test_body_seconds": 1.775,
     "hardware": "CPU only",
@@ -26,7 +26,6 @@
     "console_help": true,
     "heavy_imports_blocked": true,
     "tools_excluded": true,
-    "wheel_artifact_relative_to_workspace": "tmp/sam3_lora_refactor/publication_cleanup/dist/sam3_lora-0.4.0-py3-none-any.whl",
     "wheel_built_from_sdist": true,
     "bpe_resolved_without_source_checkout": true,
     "sam_license_included_and_identical": true,
@@ -46,7 +45,7 @@
     "Full real dataset validation",
     "Accuracy/performance/memory benchmarking"
   ],
-  "logs_relative_to_workspace": "tmp/sam3_lora_refactor/",
+  "unit_test_log": "docs/developer/test-results.txt",
   "tools": {
     "location": "tools/",
     "command_wrappers": 8,

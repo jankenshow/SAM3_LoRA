@@ -42,7 +42,7 @@ class SAM3LossStep:
             normalize_by_valid_object_num=False,
         )
 
-    def __call__(self, model, batch):
+    def __call__(self, model, batch, *, return_tracker_features=False):
         from sam3.model.model_misc import SAM3Output
 
         inputs = move_to_device(batch["input"], self.device)
@@ -56,7 +56,18 @@ class SAM3LossStep:
         ) as stages:
             for stage, target in zip(stages, targets):
                 for step in stage:
-                    step["indices"] = self.matcher(step, target)
-                    for auxiliary in step.get("aux_outputs", []):
-                        auxiliary["indices"] = self.matcher(auxiliary, target)
-        return self.wrapper(outputs, targets)["core_loss"]
+                    for out in (step, *step.get("aux_outputs", [])):
+                        # Native training forward matches already. Eval forward skips it.
+                        if "indices" not in out:
+                            out["indices"] = self.matcher(out, target)
+                        if model.training and "presence_logit_dec" in out:
+                            out["presence_logit_dec"] = (
+                                out["presence_logit_dec"].float().clamp(-10, 10)
+                            )
+        loss = self.wrapper(outputs, targets)["core_loss"]
+        if return_tracker_features:
+            from sam3_lora.data.bridge import final_output
+
+            backbone = final_output(outputs)["prev_encoder_out"]["backbone_out"]
+            return loss, backbone["sam2_backbone_out"]
+        return loss

@@ -48,11 +48,13 @@ def to_datapoint(sample):
     return Datapoint(find_queries=queries, images=[image])
 
 
-def collate_samples(samples):
+def collate_samples(samples, *, with_seg_masks=True):
     ensure_sam3_path()
     from sam3.train.data.collator import collate_fn_api
 
-    return collate_fn_api([to_datapoint(s) for s in samples], dict_key="input", with_seg_masks=True)
+    return collate_fn_api(
+        [to_datapoint(s) for s in samples], dict_key="input", with_seg_masks=with_seg_masks
+    )
 
 
 def final_output(outputs):

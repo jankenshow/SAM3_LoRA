@@ -11,8 +11,14 @@ def encode_mask(mask):
     return encoded
 
 
+def _mask_at_size(mask, size):
+    if tuple(mask.shape) != size:
+        mask = F.interpolate(mask.float()[None, None], size=size, mode="nearest")[0, 0]
+    return mask.bool().numpy()
+
+
 class PromptCOCOBuilder:
-    def __init__(self, resolution=288):
+    def __init__(self, resolution=None):
         self.resolution = resolution
         self.ground_truth = {
             "info": {"description": "SAM3 per-prompt evaluation"},
@@ -24,12 +30,12 @@ class PromptCOCOBuilder:
 
     def add(self, sample, query, prediction):
         unit = len(self.ground_truth["images"])
-        size = self.resolution
+        height, width = sample.original_size if self.resolution is None else (self.resolution,) * 2
         self.ground_truth["images"].append(
             {
                 "id": unit,
-                "height": size,
-                "width": size,
+                "height": height,
+                "width": width,
                 "source_id": sample.source_id,
                 "source_index": sample.source_index,
                 "prompt": query.text,
@@ -44,20 +50,14 @@ class PromptCOCOBuilder:
                 raise ValueError(
                     "Segmentation evaluation requires GT masks; found a box-only annotation"
                 )
-            mask = (
-                F.interpolate(obj.segment.float()[None, None], size=(size, size), mode="nearest")[
-                    0, 0
-                ]
-                .bool()
-                .numpy()
-            )
+            mask = _mask_at_size(obj.segment, (height, width))
             cx, cy, w, h = obj.bbox.tolist()
             self.ground_truth["annotations"].append(
                 {
                     "id": len(self.ground_truth["annotations"]) + 1,
                     "image_id": unit,
                     "category_id": 1,
-                    "bbox": [(cx - w / 2) * size, (cy - h / 2) * size, w * size, h * size],
+                    "bbox": [(cx - w / 2) * width, (cy - h / 2) * height, w * width, h * height],
                     "area": int(mask.sum()),
                     "segmentation": encode_mask(mask),
                     "iscrowd": 0,
@@ -65,18 +65,14 @@ class PromptCOCOBuilder:
                 }
             )
         for box, score, mask in zip(prediction.boxes, prediction.scores, prediction.masks):
-            mask = (
-                F.interpolate(mask.float()[None, None], size=(size, size), mode="nearest")[0, 0]
-                .bool()
-                .numpy()
-            )
+            mask = _mask_at_size(mask, (height, width))
             cx, cy, w, h = box.tolist()
             self.predictions.append(
                 {
                     "id": len(self.predictions) + 1,
                     "image_id": unit,
                     "category_id": 1,
-                    "bbox": [(cx - w / 2) * size, (cy - h / 2) * size, w * size, h * size],
+                    "bbox": [(cx - w / 2) * width, (cy - h / 2) * height, w * width, h * height],
                     "score": float(score),
                     "segmentation": encode_mask(mask),
                 }

@@ -97,7 +97,7 @@ def train_command(args, config):
 
 
 def merge_command(args, config):
-    from sam3_lora.adapters import merge_lora_linears, restore_multihead_attention
+    from sam3_lora.adapters import merge_lora_linears
     from sam3_lora.adapters.checkpoint import atomic_torch_save
     from sam3_lora.modeling import build_adapted_model
 
@@ -108,7 +108,7 @@ def merge_command(args, config):
         raise FileNotFoundError(weights)
     model = build_adapted_model(config, "cpu", inference=True, weights=weights)
     linears = merge_lora_linears(model)
-    attentions = restore_multihead_attention(model)
+    attentions = len(model.sam3_lora_report.attention_modules)
     atomic_torch_save(model.state_dict(), args.output)
     return {"linear_layers": linears, "attention_modules": attentions, "output": args.output}
 

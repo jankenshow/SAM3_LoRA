@@ -6,7 +6,7 @@
 
 **1画像 × 1プロンプト** を1単位としてCOCO形式へ変換します。同じ画像のdogとcatは別単位です。各単位に連番IDを振り直し、元のCOCO画像IDとデータセット内の位置は `source_id / source_index` として別々に記録します。
 
-GTの正規化cxcywhからCOCOのピクセルxywhへ明示変換します。GT・予測マスクは288×288へnearestで揃え、RLEで保存します。入力画像1008×1008、評価マスク288×288、推論結果の元画像サイズは別の意味です。
+GTの正規化cxcywhからCOCOのピクセルxywhへ明示変換します。正解マスクは注釈から元画像サイズで復号します。予測は同じサイズに双線形補間したロジットを二値化し、双方をRLEで保存します。旧版の288×288で計算した指標と比較する場合は、同じ画像と設定で再評価してください。
 
 ```sh
 python -m sam3_lora evaluate --config configs/base_config.yaml \
@@ -41,7 +41,7 @@ python -m sam3_lora evaluate --config configs/base_config.yaml --use-base-model 
 
 通常の不在プロンプト追加は `--include-negatives` で有効にします。物体のない画像がもともと持つbackgroundクエリは、このフラグを省略しても残ります。負例数・生成条件を揃えて比較してください。存在する物体の注釈漏れはFPRを歪めます。
 
-スコアとNMSは推論と共通です。`--no-presence` はPresenceを後処理で掛けない比較用です。`--merge` はNMSの代わりに重複マスクをunionする診断用で、`--merge-iou` や `--merge-dilate` を変更できます。dilateの画素単位はモデル出力マスクの解像度です。マージでは最大スコアの候補のbboxを代表として残します。通常結果との比較では、後処理条件を必ず併記してください。
+スコアとNMSは推論と共通です。`--no-presence` はPresenceを後処理で掛けない比較用です。`--merge` はNMSの代わりに重複マスクをunionする診断用で、`--merge-iou` や `--merge-dilate` を変更できます。dilate は元画像の画素単位です。マージでは最大スコアの候補のbboxを代表として残します。通常結果との比較では、後処理条件を必ず併記してください。
 
 ## 5.4 保存物・旧版との比較
 

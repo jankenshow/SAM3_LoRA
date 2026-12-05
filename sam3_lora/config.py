@@ -21,8 +21,13 @@ def load_config(path):
 def validate_training_config(config):
     from .adapters.config import LoRAConfig
 
-    LoRAConfig.from_mapping(config.get("lora", {}))
+    lora = LoRAConfig.from_mapping(config.get("lora", {}))
     t = config.get("training", {})
+    if lora.scope != "detector":
+        if t.get("data_format", "coco") != "coco":
+            raise ValueError("Tracker training requires COCO video_id, frame_id and track_id")
+        if t.get("resolution", 1008) != 1008:
+            raise ValueError("The official SAM3 tracker expects training.resolution=1008")
     if not t.get("data_dir"):
         raise ValueError("training.data_dir is required")
     if not config.get("output", {}).get("output_dir"):

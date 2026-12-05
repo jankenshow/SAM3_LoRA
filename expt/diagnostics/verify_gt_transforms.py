@@ -14,12 +14,9 @@ from PIL import Image as PILImage
 import matplotlib.pyplot as plt
 import matplotlib.patches as patches
 from pathlib import Path
-import sys
 
-# Add parent directory to path
-sys.path.insert(0, '/workspace/SAM3_LoRA')
-
-from train_sam3_lora_native import COCOSegmentDataset
+from sam3_lora.data.dataset import COCOSegmentDataset
+from sam3_lora.data.transforms import cxcywh_to_xyxy
 
 def visualize_sample(dataset, idx=0, save_path="gt_verification.png"):
     """
@@ -29,17 +26,15 @@ def visualize_sample(dataset, idx=0, save_path="gt_verification.png"):
     sample = dataset[idx]
 
     # Extract data
-    image_tensor = sample.images[0].data  # [3, 1008, 1008] normalized
-    objects = sample.images[0].objects
-    query_text = sample.find_queries[0].query_text
-    orig_size = sample.find_queries[0].inference_metadata.original_size
-    orig_h, orig_w = orig_size
+    image_tensor = sample.image
+    objects = sample.objects
+    query_text = sample.queries[0].text
+    orig_h, orig_w = sample.original_size
 
     # Also load raw image for comparison
-    img_id = dataset.image_ids[idx]
-    img_info = dataset.images[img_id]
-    img_path = dataset.split_dir / img_info['file_name']
-    raw_image = PILImage.open(img_path).convert("RGB")
+    img_id = sample.source_id
+    with PILImage.open(sample.image_path) as opened:
+        raw_image = opened.convert("RGB")
 
     print("="*80)
     print(f"VERIFYING GROUND TRUTH TRANSFORMATIONS - Sample {idx}")
@@ -92,7 +87,7 @@ def visualize_sample(dataset, idx=0, save_path="gt_verification.png"):
     for i, obj in enumerate(objects):
         # Boxes are in normalized [0,1] coordinates
         # Convert to pixel coordinates for visualization
-        box_norm = obj.bbox  # [x1, y1, x2, y2] in [0,1] range
+        box_norm = cxcywh_to_xyxy(obj.bbox)
         x1 = box_norm[0].item() * dataset.resolution
         y1 = box_norm[1].item() * dataset.resolution
         x2 = box_norm[2].item() * dataset.resolution
@@ -107,7 +102,7 @@ def visualize_sample(dataset, idx=0, save_path="gt_verification.png"):
         print(f"\n   Object {i}:")
         print(f"     Normalized box: [{box_norm[0]:.4f}, {box_norm[1]:.4f}, {box_norm[2]:.4f}, {box_norm[3]:.4f}]")
         print(f"     Pixel box (1008×1008): [{x1:.1f}, {y1:.1f}, {x2:.1f}, {y2:.1f}]")
-        print(f"     Box area (normalized): {obj.area.item():.6f}")
+        print(f"     Box area (normalized): {(obj.bbox[2] * obj.bbox[3]).item():.6f}")
         print(f"     Has mask: {obj.segment is not None}")
         if obj.segment is not None:
             print(f"     Mask shape: {obj.segment.shape}")
@@ -170,7 +165,7 @@ def visualize_sample(dataset, idx=0, save_path="gt_verification.png"):
                 mask_y2 = mask_y.max().item() / dataset.resolution
 
                 # Compare with GT box (allowing 10% tolerance)
-                box_x1, box_y1, box_x2, box_y2 = obj.bbox.tolist()
+                box_x1, box_y1, box_x2, box_y2 = cxcywh_to_xyxy(obj.bbox).tolist()
 
                 # Mask should be roughly inside box (with some tolerance)
                 # Note: Boxes from COCO can be imprecise, so we allow overlap
@@ -192,10 +187,12 @@ def visualize_sample(dataset, idx=0, save_path="gt_verification.png"):
 if __name__ == "__main__":
     # Load training dataset
     print("\nLoading training dataset...")
-    dataset = COCOSegmentDataset(data_dir='/workspace/data2', split='train')
+    dataset = COCOSegmentDataset(data_dir="data", split="train")
+    output_dir = Path("outputs/diagnostics")
+    output_dir.mkdir(parents=True, exist_ok=True)
 
     # Verify first few samples
-    for idx in [0, 1, 2]:
-        save_path = f"/workspace/SAM3_LoRA/gt_verification_sample_{idx}.png"
+    for idx in range(min(3, len(dataset))):
+        save_path = output_dir / f"gt_verification_sample_{idx}.png"
         visualize_sample(dataset, idx=idx, save_path=save_path)
         print("\n")

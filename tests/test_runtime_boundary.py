@@ -50,12 +50,14 @@ class RuntimeBoundaryTests(unittest.TestCase):
             def forward(self, batch):
                 from sam3.model.model_misc import SAM3Output
 
+                self.calls += 1
+                self.images_seen += len(batch.img_batch)
                 count = len(batch.find_inputs[0].img_ids)
                 return SAM3Output(
                     [
                         [
                             {
-                                "pred_logits": torch.ones(count, 1, 1) * 5,
+                                "pred_logits": torch.arange(count).float().view(-1, 1, 1) + 4,
                                 "pred_boxes": torch.tensor([0.5, 0.5, 0.5, 0.5]).expand(
                                     count, 1, 4
                                 ),
@@ -69,7 +71,10 @@ class RuntimeBoundaryTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temp, lightweight_vendor():
             make_coco(temp)
             session = InferenceSession({}, device="cpu", resolution=8, model=Tiny())
+            session.model.calls = session.model.images_seen = 0
             result = session.predict(Path(temp) / "0.png", ["dog", "cat"])
+            self.assertEqual((session.model.calls, session.model.images_seen), (1, 1))
+            self.assertLess(result[0]["scores"][0], result[1]["scores"][0])
             self.assertEqual(result[0]["num_detections"], 1)
             torch.testing.assert_close(
                 torch.from_numpy(result[0]["boxes"]), torch.tensor([[2.0, 1.5, 6.0, 4.5]])
@@ -83,8 +88,8 @@ class RuntimeBoundaryTests(unittest.TestCase):
         ):
             with self.assertRaises(ValueError):
                 build_model({})
-            with self.assertRaises(FileNotFoundError):
-                build_model({"model": {"checkpoint_path": "/no/such/sam3.pt"}})
+            with tempfile.TemporaryDirectory() as empty_dir, self.assertRaises(FileNotFoundError):
+                build_model({"model": {"checkpoint_path": str(Path(empty_dir) / "sam3.pt")}})
 
 
 class SourceLayoutTests(unittest.TestCase):
