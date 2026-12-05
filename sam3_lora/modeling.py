@@ -2,6 +2,7 @@
 
 import sys
 from pathlib import Path
+from types import MethodType
 
 from .config import PROJECT_ROOT
 
@@ -29,6 +30,23 @@ def find_bpe_path(package_file):
     )
 
 
+def _vit_mlp_forward(self, x):
+    import torch
+
+    # Upstream addmm_act detaches fc1 and forces bf16 even in fp32 inference.
+    if (
+        not torch.is_grad_enabled()
+        and x.device.type == "cuda"
+        and torch.is_autocast_enabled("cuda")
+        and torch.get_autocast_dtype("cuda") == torch.bfloat16
+    ):
+        from sam3.model.vitdet import Mlp
+
+        return Mlp.forward(self, x)
+    x = self.drop1(self.act(self.fc1(x)))
+    return self.drop2(self.fc2(self.norm(x)))
+
+
 def build_model(config, device="cpu", *, inference=False):
     model_config = config.get("model", {})
     checkpoint = model_config.get("checkpoint_path")
@@ -41,9 +59,10 @@ def build_model(config, device="cpu", *, inference=False):
         raise FileNotFoundError(checkpoint)
     ensure_sam3_path()
     import sam3
+    from sam3.model.vitdet import Mlp
     from sam3.model_builder import build_sam3_image_model
 
-    return build_sam3_image_model(
+    model = build_sam3_image_model(
         device=str(device),
         compile=False,
         checkpoint_path=checkpoint,
@@ -51,6 +70,11 @@ def build_model(config, device="cpu", *, inference=False):
         eval_mode=inference,
         bpe_path=model_config.get("bpe_path") or find_bpe_path(sam3.__file__),
     )
+
+    for module in model.modules():
+        if isinstance(module, Mlp):
+            module.forward = MethodType(_vit_mlp_forward, module)
+    return model
 
 
 def build_adapted_model(config, device="cpu", *, inference=False, weights=None):

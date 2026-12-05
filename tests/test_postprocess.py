@@ -39,6 +39,14 @@ class PostprocessTests(unittest.TestCase):
         self.assertEqual(len(result.scores), 2)
         self.assertGreater(result.scores[0], result.scores[1])
 
+    def test_threshold_after_bilinear_resize(self):
+        logits = torch.tensor([[[-1.0, 5.0]]])
+        for merge in (False, True):
+            pred = postprocess(
+                torch.tensor([[4.0]]), torch.ones(1, 4), logits, output_size=(1, 4), merge=merge
+            )
+            self.assertEqual(pred.masks.tolist(), [[[False, True, True, True]]])
+
     def test_empty_and_pixel_coordinate_output(self):
         pred = self.prediction()
         boxes, masks = pixel_output(pred, (8, 12))

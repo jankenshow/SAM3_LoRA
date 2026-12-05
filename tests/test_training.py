@@ -2,15 +2,25 @@ import copy
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import Mock
 
 import torch
 from torch import nn
 
-from sam3_lora.adapters import adapter_state_dict
+from sam3_lora.adapters import (
+    LoRAConfig,
+    adapter_state_dict,
+    apply_lora_to_model,
+    get_lora_parameters,
+)
+from sam3_lora.modeling import _vit_mlp_forward
 from sam3_lora.training.checkpoint import restore_training_state, save_training_state
 from sam3_lora.training.engine import EpochEngine
+from sam3_lora.training.losses import SAM3LossStep
 from sam3_lora.training.runner import EvaluationSampler, TrainingApplication
 from tests.helpers import adapted
+from tests.runtime_fixtures import lightweight_vendor
 
 
 def mse(model, batch):
@@ -87,6 +97,45 @@ class TrainingTests(unittest.TestCase):
             self.assertEqual(state["epoch"], 1)
             self.assertEqual(resumed.optimizer_steps, 5)
             self.assertEqual(resumed.scheduler.get_last_lr(), engine.scheduler.get_last_lr())
+
+    def test_vit_mlp_fallback_preserves_fc1_gradients_and_fp32_inference(self):
+        mlp = nn.Module()
+        mlp.fc1, mlp.fc2 = nn.Linear(4, 8), nn.Linear(8, 4)
+        mlp.act, mlp.norm = nn.GELU(), nn.LayerNorm(8)
+        mlp.drop1, mlp.drop2 = nn.Identity(), nn.Identity()
+        x = torch.randn(2, 3, 4)
+        expected = mlp.fc2(mlp.norm(mlp.act(mlp.fc1(x)))).detach()
+        apply_lora_to_model(mlp, LoRAConfig(rank=2, target_modules=("fc1",)))
+        _vit_mlp_forward(mlp, x).square().sum().backward()
+        self.assertGreater(get_lora_parameters(mlp)[1].grad.abs().sum().item(), 0)
+        with torch.inference_mode():
+            torch.testing.assert_close(_vit_mlp_forward(mlp.eval(), x), expected)
+
+    def test_loss_clamps_main_and_aux_presence_only_during_training(self):
+        with lightweight_vendor() as output_type:
+            for training in (True, False):
+                raw = torch.tensor([-24.0, 1.0, 24.0], requires_grad=True)
+                main, aux = ({"presence_logit_dec": raw} for _ in range(2))
+                main["aux_outputs"] = [aux]
+                if training:
+                    main["indices"] = aux["indices"] = "from model"
+                model = Mock(training=training, spec=["training", "back_convert"])
+                model.return_value = output_type([[main]])
+                step = SAM3LossStep.__new__(SAM3LossStep)
+                step.device, step.matcher = "cpu", Mock()
+                step.wrapper = lambda *_: {
+                    "core_loss": main["presence_logit_dec"].sum() + aux["presence_logit_dec"].sum()
+                }
+                loss = step(model, {"input": SimpleNamespace(find_targets=[{}])})
+                loss.backward()
+                self.assertEqual(step.matcher.call_count, 0 if training else 2)
+                self.assertEqual(
+                    raw.grad.tolist(), [0.0, 2.0, 0.0] if training else [2.0, 2.0, 2.0]
+                )
+                self.assertEqual(
+                    aux["presence_logit_dec"].tolist(),
+                    [-10.0, 1.0, 10.0] if training else raw.tolist(),
+                )
 
     def test_nonfinite_loss_and_empty_loader_fail(self):
         model = nn.Linear(2, 1)

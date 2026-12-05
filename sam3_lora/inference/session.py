@@ -5,6 +5,7 @@ from pathlib import Path
 import torch
 from PIL import Image
 
+from sam3_lora.adapters import merge_lora_linears
 from sam3_lora.config import load_config
 from sam3_lora.data.bridge import collate_samples, final_output
 from sam3_lora.data.records import PromptQuery, Sample
@@ -30,11 +31,14 @@ class InferenceSession:
                 if not Path(weights).is_file():
                     raise FileNotFoundError(weights)
                 model = build_adapted_model(config, "cpu", inference=True, weights=weights)
+                merge_lora_linears(model)
         self.model = model.to(self.device).eval()
+        if base:
+            self.model.requires_grad_(False)
 
     @torch.inference_mode()
     def raw_batch(self, samples):
-        batch = move_to_device(collate_samples(samples)["input"], self.device)
+        batch = move_to_device(collate_samples(samples, with_seg_masks=False)["input"], self.device)
         return final_output(self.model(batch))
 
     def predict(self, image_path, text_prompts, **policy):
@@ -44,23 +48,26 @@ class InferenceSession:
             image = opened.convert("RGB")
         tensor = image_tensor(image, self.resolution)
         result = {"_image": image}
+        sample = Sample(
+            tensor,
+            (),
+            tuple(PromptQuery(prompt) for prompt in text_prompts),
+            0,
+            0,
+            (image.height, image.width),
+            Path(image_path),
+        )
+        outputs = self.raw_batch([sample])
+        if len(outputs["pred_logits"]) != len(text_prompts):
+            raise ValueError("SAM3 output prompt count disagrees with the requested prompts")
+        presence = outputs.get("presence_logit_dec")
         for index, prompt in enumerate(text_prompts):
-            sample = Sample(
-                tensor,
-                (),
-                (PromptQuery(prompt),),
-                0,
-                0,
-                (image.height, image.width),
-                Path(image_path),
-            )
-            outputs = self.raw_batch([sample])
-            presence = outputs.get("presence_logit_dec")
             prediction = postprocess(
-                outputs["pred_logits"][0],
-                outputs["pred_boxes"][0],
-                outputs["pred_masks"][0],
-                presence=presence[0] if presence is not None else None,
+                outputs["pred_logits"][index],
+                outputs["pred_boxes"][index],
+                outputs["pred_masks"][index],
+                presence=presence[index] if presence is not None else None,
+                output_size=sample.original_size,
                 **policy,
             )
             boxes, masks = pixel_output(prediction, sample.original_size)

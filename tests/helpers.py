@@ -1,4 +1,5 @@
 import json
+from collections import OrderedDict
 from pathlib import Path
 
 import torch
@@ -14,8 +15,7 @@ def tiny_model(attention=False, dtype=torch.float32):
     if attention:
         model.attn = nn.MultiheadAttention(8, 2, batch_first=True, dtype=dtype)
     else:
-        model.proj = nn.Linear(2, 1, dtype=dtype)
-        model.forward = lambda x: model.proj(x)
+        model = nn.Sequential(OrderedDict(proj=nn.Linear(2, 1, dtype=dtype)))
     return model
 
 

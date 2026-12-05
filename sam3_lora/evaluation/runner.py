@@ -29,6 +29,7 @@ def evaluate(
     dataset_config = {**config, "training": {**config.get("training", {}), "seed": 42}}
     dataset = build_dataset(dataset_config, data_dir, "")
     dataset.include_negatives = include_negatives
+    dataset.mask_resolution = None  # Retain native annotations for evaluation.
     builder = PromptCOCOBuilder()
     limit = len(dataset) if num_samples is None else min(num_samples, len(dataset))
     if limit <= 0:
@@ -46,6 +47,7 @@ def evaluate(
                 outputs["pred_boxes"][row],
                 outputs["pred_masks"][row],
                 presence=presence[row] if presence is not None else None,
+                output_size=sample.original_size,
                 **policy,
             )
             builder.add(sample, query, prediction)

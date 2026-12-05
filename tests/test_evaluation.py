@@ -64,6 +64,12 @@ class EvaluationTests(unittest.TestCase):
                     include_negatives=True,
                     session_factory=EmptySession,
                 )
+            gt = json.loads((out / "ground_truth.json").read_text())
+            self.assertEqual(gt["annotations"][0]["segmentation"]["size"], [6, 8])
+            self.assertEqual(gt["annotations"][0]["area"], 12)
+            torch.testing.assert_close(
+                torch.tensor(gt["annotations"][0]["bbox"]), torch.tensor([2.0, 1.0, 4.0, 3.0])
+            )
             self.assertEqual(result["mAP"], 0.0)
             self.assertEqual(result["negative_prompt_fpr"], 0.0)
             self.assertGreater(result["negative_units"], 0)

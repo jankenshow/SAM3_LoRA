@@ -29,6 +29,7 @@ class LoRAConfig:
     apply_to_detr_encoder: bool = True
     apply_to_detr_decoder: bool = True
     apply_to_mask_decoder: bool = False
+    apply_to_scoring_head: bool = True  # Older configs implicitly included this head.
 
     def __post_init__(self):
         if not isinstance(self.rank, int) or isinstance(self.rank, bool) or self.rank <= 0:

@@ -4,9 +4,9 @@
 
 ## 3.1 LoRAをどこへ入れるか
 
-元の重みを固定し、Linearの出力に低ランク差分を加えます。この実装では入力 `x` に対し `base(x) + dropout(x) @ A @ B * (alpha / rank)`。Aは `[in_features, rank]`、Bは `[rank, out_features]` です。
+元の重みを固定し、選んだ投影に `(A @ B).T * (alpha / rank)` を加えます。A は `[in_features, rank]`、B は `[rank, out_features]` です。ViT の `qkv` は従来どおり 1 組の A/B を共有します。PyTorch と公式 SAM3 の MultiheadAttention では Q・K・V の対象スライスと出力投影に個別の A/B を持ち、各注意層の forward が有効な重みを直接読みます。
 
-Image encoderのViTにある `qkv` は、入力特徴からQ・K・Vをまとめて作る**投影Linearのモジュール名**です。Q/K/Vテンソル自体をレイヤーとして置換する意味ではありません。`nn.MultiheadAttention` は別の手順でQ/K/V投影と出力投影を明示するモジュールに置換し、そのLinearへLoRAを挿入します。この2つの処理を区別します。
+`lora.dropout > 0` の学習では、通常の Linear は入力トークンごとに dropout を適用します。重みを直接読む注意層では、入力特徴の dropout マスクを投影ごとに生成し、その投影の全トークンで共有します。評価・統合時は dropout を無効にします。
 
 設定の `target_modules` は末尾のモジュール名への部分一致（`all` は全Linear）です。コンポーネントの除外設定を先に適用します。
 
@@ -18,8 +18,9 @@ Image encoderのViTにある `qkv` は、入力特徴からQ・K・Vをまとめ
 | apply_to_detr_encoder | Fusion encoder（transformer.encoder） |
 | apply_to_detr_decoder | Detector decoder（transformer.decoder） |
 | apply_to_mask_decoder | PCSのmask head等、名前にsegmentation_head/mask_decoderを持つ部分 |
+| apply_to_scoring_head | スコア計算の dot_prod_scoring。旧設定で省略すると従来どおり対象候補 |
 
-Text encoderは既定で対象外です。実際に選ばれた名前は `injection.json` に残します。対象ゼロや二重挿入はエラーです。標準と異なるkdim/vdim、bias_kv、add_zero_attn付きMHAは明示的に拒否します。明示MHAは3次元のバッチ入力を対象にしています。
+Text encoderは既定で対象外です。実際に選ばれた名前は `injection.json` に残します。対象ゼロや二重挿入はエラーです。マスク、バッチの向き、注意バイアスは対象の注意層が処理します。
 
 ## 3.2 設定を確認する
 
@@ -29,7 +30,7 @@ python -m sam3_lora train --config configs/base_config.yaml --dry-run
 
 `base_config.yaml` はbatch=1、workers=0、10epoch、AMPなしの出発点です。full/light/minimal/crackは対象層やランク等が異なる設定例であり、精度・メモリを保証するレシピではありません。既存設定との互換性のため、各例のランク等は保持しています。Image encoderを有効にした例には投影Linear `qkv` を明記しました。
 
-重要な設定は次の通りです。
+学習中も固定した画像・テキストエンコーダは eval モードで動作します。ViT の MLP は勾配が必要な場合に通常の Linear と活性化関数を使います。学習損失に渡す presence ロジットは補助出力を含めて ±10 に制限します。
 
 | 設定 | 動作 |
 |---|---|
@@ -86,4 +87,4 @@ python -m sam3_lora train --config configs/base_config.yaml --device cuda \
 
 ## 3.5 問題の切り分け
 
-設定はdry-run、データはinspect、挿入先はinjection.json、学習経過はhistory.jsonlの順に見ます。欠損したvalid、不正な注釈、非有限loss/クリップ時の勾配はエラーにします。`python -m sam3_lora --verbose train ...` は設定等のエラーもトレースバック表示します。今回このPCでは上記の実学習コマンドを実行していません。
+設定はdry-run、データはinspect、挿入先はinjection.json、学習経過はhistory.jsonlの順に見ます。欠損したvalid、不正な注釈、非有限loss/クリップ時の勾配はエラーにします。`python -m sam3_lora --verbose train ...` は設定等のエラーもトレースバック表示します。

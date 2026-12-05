@@ -4,12 +4,11 @@ Check text encoding during training to identify any issues
 """
 
 import torch
-import sys
-sys.path.insert(0, '/workspace/SAM3_LoRA')
 
-from train_sam3_lora_native import COCOSegmentDataset
-from sam3.model_builder import build_sam3_image_model
-from sam3.train.data.collator import collate_fn_api
+from sam3_lora.config import load_config
+from sam3_lora.data.bridge import collate_samples
+from sam3_lora.data.dataset import COCOSegmentDataset
+from sam3_lora.modeling import build_model
 
 print("="*80)
 print("CHECKING TEXT ENCODING DURING TRAINING")
@@ -17,7 +16,8 @@ print("="*80)
 
 # Load dataset
 print("\n1. Loading dataset...")
-dataset = COCOSegmentDataset(data_dir='/workspace/data2', split='train')
+config = load_config("configs/base_config.yaml")
+dataset = COCOSegmentDataset(data_dir=config["training"]["data_dir"], split="train")
 
 # Check prompts from dataset
 print("\n2. CHECKING DATASET PROMPTS:")
@@ -25,7 +25,7 @@ print("-" * 80)
 prompt_counts = {}
 for i in range(min(10, len(dataset))):
     sample = dataset[i]
-    query_text = sample.find_queries[0].query_text
+    query_text = sample.queries[0].text
     prompt_counts[query_text] = prompt_counts.get(query_text, 0) + 1
 
     # Get category info
@@ -39,7 +39,7 @@ for i in range(min(10, len(dataset))):
     print(f"  Query text type: {type(query_text)}")
     print(f"  Query text bytes: {query_text.encode('utf-8')}")
     print(f"  Categories in image: {cat_names}")
-    print(f"  Number of objects: {len(sample.images[0].objects)}")
+    print(f"  Number of objects: {len(sample.objects)}")
     print()
 
 print("\n3. PROMPT DISTRIBUTION (first 10 samples):")
@@ -52,13 +52,7 @@ print("\n4. CHECKING TEXT ENCODER:")
 print("-" * 80)
 print("Building SAM3 model...")
 device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-model = build_sam3_image_model(
-    device=device.type,
-    compile=False,
-    load_from_HF=True,
-    bpe_path="sam3/assets/bpe_simple_vocab_16e6.txt.gz",
-    eval_mode=False
-)
+model = build_model(config, device)
 
 # Test text encoding
 test_prompts = ["cracks", "crack", "CRACKS", "joint", "marking", "location"]
@@ -85,12 +79,9 @@ for prompt in test_prompts:
 print("\n\n5. TESTING TEXT ENCODING WITH ACTUAL BATCH:")
 print("-" * 80)
 
-def collate_fn(batch):
-    return collate_fn_api(batch, dict_key="input", with_seg_masks=True)
-
 # Get a small batch
-samples = [dataset[i] for i in range(2)]
-batch_dict = collate_fn(samples)
+samples = [dataset[i] for i in range(min(2, len(dataset)))]
+batch_dict = collate_samples(samples)
 input_batch = batch_dict["input"]
 
 print(f"\nBatch structure:")

@@ -43,8 +43,11 @@ def decode_segmentation(segmentation, height, width, resolution):
         mask = mask.any(axis=-1)
     if mask.shape != (height, width):
         raise ValueError(f"Mask dimensions {mask.shape} do not match image {(height, width)}")
+    mask = torch.as_tensor(mask.copy()).bool()
+    if resolution is None:
+        return mask
     return F.interpolate(
-        torch.as_tensor(mask.copy()).float()[None, None],
+        mask.float()[None, None],
         size=(resolution, resolution),
         mode="nearest",
     )[0, 0].bool()

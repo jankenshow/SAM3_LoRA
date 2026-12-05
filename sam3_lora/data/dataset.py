@@ -51,6 +51,7 @@ class COCOSegmentDataset(Dataset):
         self.img_to_anns = defaultdict(list)
         self.resolver = PromptResolver(prompt_source, load_descriptions_sidecar(self.split_dir))
         self.mix_class_prompt, self.resolution, self.seed = mix_class_prompt, resolution, seed
+        self.mask_resolution = resolution
         self.include_negatives = include_negatives
         self.policy = NegativePromptPolicy(num_negatives, num_cross_negatives)
         self.full_captions = {}
@@ -87,7 +88,7 @@ class COCOSegmentDataset(Dataset):
         for ann in self.img_to_anns[source_id]:
             # Reject invalid masks/boxes instead of silently shifting label/object alignment.
             bbox = xywh_to_normalized(ann["bbox"], width, height)
-            mask = decode_segmentation(ann.get("segmentation"), height, width, self.resolution)
+            mask = decode_segmentation(ann.get("segmentation"), height, width, self.mask_resolution)
             obj = Instance(len(objects), bbox, mask)
             objects.append(obj)
             category = self.category_defs[ann["category_id"]]

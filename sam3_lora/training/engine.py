@@ -49,6 +49,13 @@ class EpochEngine:
         if training and not len(loader):
             raise ValueError("Cannot run an empty training DataLoader")
         self.model.train(training)
+        if training:
+            original = getattr(self.model, "module", self.model)
+            backbone = getattr(original, "backbone", None)
+            for name in ("vision_backbone", "language_backbone"):
+                encoder = getattr(backbone, name, None)
+                if encoder is not None and not any(p.requires_grad for p in encoder.parameters()):
+                    encoder.eval()
         total, count = 0.0, 0
         if training:
             self.optimizer.zero_grad(set_to_none=True)

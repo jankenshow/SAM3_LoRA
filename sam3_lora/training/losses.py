@@ -56,7 +56,12 @@ class SAM3LossStep:
         ) as stages:
             for stage, target in zip(stages, targets):
                 for step in stage:
-                    step["indices"] = self.matcher(step, target)
-                    for auxiliary in step.get("aux_outputs", []):
-                        auxiliary["indices"] = self.matcher(auxiliary, target)
+                    for out in (step, *step.get("aux_outputs", [])):
+                        # Native training forward matches already. Eval forward skips it.
+                        if "indices" not in out:
+                            out["indices"] = self.matcher(out, target)
+                        if model.training and "presence_logit_dec" in out:
+                            out["presence_logit_dec"] = (
+                                out["presence_logit_dec"].float().clamp(-10, 10)
+                            )
         return self.wrapper(outputs, targets)["core_loss"]

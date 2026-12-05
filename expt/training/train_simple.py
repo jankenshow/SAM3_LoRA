@@ -83,8 +83,8 @@ def main():
     
     try:
         dataset = LoRASAM3Dataset(
-            img_folder='/workspace/sam3_lora/data/train',
-            ann_file='/workspace/sam3_lora/data/train/_annotations.coco.json',
+            img_folder='data/train',
+            ann_file='data/train/_annotations.coco.json',
         )
         dataloader = DataLoader(
             dataset,
@@ -153,7 +153,7 @@ def main():
     from expt.prototypes.src.lora.lora_utils import get_lora_state_dict
     
     lora_weights = get_lora_state_dict(model)
-    output_path = "/workspace/sam3_lora/demo_lora.pt"
+    output_path = "demo_lora.pt"
     torch.save({
         'lora_state_dict': lora_weights,
         'lora_config': {

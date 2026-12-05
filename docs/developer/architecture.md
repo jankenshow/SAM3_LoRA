@@ -24,7 +24,7 @@ adapters と data/records・prompts・transforms は SAM3 に依存しない
 | モジュール／型 | 責務・テスト境界 |
 |---|---|
 | adapters/LoRAConfig | 対象・ランク・係数の検証。軽量import |
-| adapters/AdapterInjector | コンポーネント選択、MHA置換、LinearのLoRA挿入。InjectionReportを生成 |
+| adapters/AdapterInjector | コンポーネント選択、投影重みへのLoRA挿入。InjectionReportを生成 |
 | adapters/checkpoint・merge | 差分だけの保存／事前検証／統合。SAM3を構築しない |
 | data/Instance・PromptQuery・Sample | 正規化cxcywh、物体ID、画像IDと位置を明示した共通契約 |
 | data/PromptResolver・NegativePromptPolicy | テキスト優先順位と負例選択 |
@@ -43,9 +43,9 @@ adapters と data/records・prompts・transforms は SAM3 に依存しない
 
 ## 2. LoRA実装を1つにする
 
-本体は `adapters/layers.py` と `attention.py` にのみあります。公開APIは `sam3_lora.adapters` です。exptの参照もこのパッケージへ揃え、ルートの再exportファイルは削除しました。expt内に残る旧APIの委譲も、同じ実装を利用します。コマンド用スクリプトは `tools/` に置き、共通の `_bootstrap.py` から統一CLIへ委譲します。A/Bの向きと `module.lora.lora_A/B` の保存キーを固定します。loadは全キーとshapeを検証した後に適用し、不一致で一部だけ変わる状態を避けます。
+LoRA の計算は `adapters/layers.py` にあります。公開APIは `sam3_lora.adapters` です。exptの参照もこのパッケージへ揃え、ルートの再exportファイルは削除しました。expt内に残る旧APIの委譲も、同じ実装を利用します。コマンド用スクリプトは `tools/` に置き、共通の `_bootstrap.py` から統一CLIへ委譲します。A/Bの向きと `module.lora.lora_A/B` の保存キーを固定します。loadは全キーとshapeを検証した後に適用し、不一致で一部だけ変わる状態を避けます。
 
-MHA置換は内部関数が `out_proj.weight` を直接読む経路でLoRA forwardを迂回しないための処理です。通常のLinear置換と同一視しません。明示MHAは上流同様のmatmul/softmax経路を維持し、bool/floatマスクとcausal指定を扱います。高速化を測定した変更ではありません。
+PyTorch と公式 SAM3 の両方の注意層について `in_proj_weight` と `out_proj.weight` を parametrization の対象にします。注意の計算とマスクは公式の forward を通り、保存時には各投影を従来のキーへ対応付けます。
 
 ## 3. 学習の拡張
 
@@ -65,7 +65,7 @@ MHA置換は内部関数が `out_proj.weight` を直接読む経路でLoRA forwa
 
 新たな実験は `expt/<意味のある名前>/` へ置き、標準経路へは完成した共通機能だけを取り込みます。実験から標準モジュールをimportする方向に揃えます。標準コードからexptをimportしません。
 
-`vendor/sam3/` は公式SAM3の固定コミットを参照するsubmoduleです。Pythonパッケージはその中の `sam3/`、BPE語彙は `assets/` にあります。移行前の176ファイルは公式コミットと一致しています。参照版の更新が必要になった場合は、LoRA側の変更と分けて理由・互換条件を記録してください。重みのダウンロードは既定で無効で、helpや通常importでは行いません。
+`vendor/sam3/` は公式SAM3の固定コミットを参照するsubmoduleです。Pythonパッケージはその中の `sam3/`、BPE語彙は `sam3/assets/` にあります。移行前の176ファイルは公式コミットと一致しています。参照版の更新が必要になった場合は、LoRA側の変更と分けて理由・互換条件を記録してください。重みのダウンロードは既定で無効で、helpや通常importでは行いません。
 
 ## 6. ツールの配置
 

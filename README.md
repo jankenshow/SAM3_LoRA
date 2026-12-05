@@ -6,15 +6,17 @@ SAM3の画像PCSを対象とするLoRA学習・推論・評価プロジェクト
 
 ## 計算せずに確認する
 
-この2つのコマンドはSAM3やPyTorchをimportせず、モデル構築・重み取得・学習を行いません。YAMLの読込にはPyYAMLが必要です。
+このリポジトリのルート（`pyproject.toml` があるディレクトリ）で、Python 3.12 の仮想環境を作ります。CLI のヘルプと設定の確認には PyYAML だけで足ります。
 
 ```sh
-cd src/SAM3_LoRA
+python3.12 -m venv .venv
+. .venv/bin/activate
+python -m pip install 'PyYAML>=6'
 python -m sam3_lora --help
 python -m sam3_lora train --config configs/base_config.yaml --dry-run
 ```
 
-実際のSAM3学習・推論は十分なメモリを持つ実行環境で行ってください。今回このPCで実施したのは、小さなダミーモデルと人工データによるCPUテストのみです。実モデルでの精度・速度・CUDA分散実行は未検証です。
+実際のSAM3学習・推論は十分なメモリを持つ実行環境で行ってください。2026-12-05 の更新では、公式重みを使った CPU 検証で、複数プロンプト推論、LoRA の統合前後の出力、decoder の1回の学習更新を確認しました。検証用コピーの CPU 対応箇所と CUDA テストの実行方法は[検証記録](docs/developer/testing.md#公式-main-更新時の確認2026-12-05)にまとめています。
 
 ## SAM3の取得
 
@@ -23,7 +25,7 @@ python -m sam3_lora train --config configs/base_config.yaml --dry-run
 git submodule update --init --recursive
 ```
 
-`vendor/sam3` は公式 [facebookresearch/sam3](https://github.com/facebookresearch/sam3) のコミット `757bbb0206a0b68bee81b17d7eb4877177025b2f` に固定しています。clone時は `--recurse-submodules` を指定できます。モデル重みは別途用意します。helpと設定のdry-runにはsubmoduleの初期化は不要です。
+`vendor/sam3` は公式 [facebookresearch/sam3](https://github.com/facebookresearch/sam3) のコミット `31cb7e624e4fe95301b1be1d4e809111593d2e45` に固定しています。clone時は `--recurse-submodules` を指定できます。モデル重みは別途用意します。helpと設定のdry-runにはsubmoduleの初期化は不要です。
 
 ## 構成
 

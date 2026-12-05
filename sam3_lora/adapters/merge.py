@@ -2,9 +2,10 @@
 
 import torch
 from torch import nn
+from torch.nn.utils import parametrize
 
 from .attention import MultiheadAttentionLoRA
-from .layers import LoRALinear
+from .layers import LoRALinear, WeightLoRA
 
 
 def _get_parent(model: nn.Module, module_name: str):
@@ -17,24 +18,33 @@ def _get_parent(model: nn.Module, module_name: str):
 
 
 def merge_lora_linears(model: nn.Module) -> int:
-    """Fold every LoRALinear's low-rank delta into its frozen base Linear and
-    put the plain nn.Linear back in place. Returns the number of merged layers."""
+    """Fold all projection deltas into the base weights and return the projection count."""
     to_merge = [
         (name, module) for name, module in model.named_modules() if isinstance(module, LoRALinear)
     ]
 
+    count = 0
     with torch.no_grad():
+        for module in list(model.modules()):
+            if not parametrize.is_parametrized(module):
+                continue
+            for attr, chain in list(module.parametrizations.items()):
+                if len(chain) == 1 and isinstance(chain[0], WeightLoRA):
+                    chain[0].eval()  # Never bake a dropout mask into the weight.
+                    count += len(chain[0].adapters)
+                    parametrize.remove_parametrizations(module, attr, leave_parametrized=True)
         for name, module in to_merge:
             # forward is: original(x) + (x @ A @ B) * scaling, so the weight
             # delta in nn.Linear layout (out, in) is (A @ B)^T * scaling
-            delta = (module.lora.lora_A @ module.lora.lora_B).T * module.lora.scaling
+            module.lora.eval()
+            delta = module.lora.weight_delta()
             base = module.original_layer
             base.weight += delta.to(dtype=base.weight.dtype, device=base.weight.device)
 
             parent, attr_name = _get_parent(model, name)
             setattr(parent, attr_name, base)
 
-    return len(to_merge)
+    return count + len(to_merge)
 
 
 def restore_multihead_attention(model: nn.Module) -> int:

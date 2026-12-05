@@ -14,7 +14,7 @@ import yaml
 from torch import distributed as dist
 from torch.utils.data import DataLoader, DistributedSampler, Sampler
 
-from sam3_lora.adapters import save_lora_weights
+from sam3_lora.adapters import get_lora_parameters, save_lora_weights
 from sam3_lora.config import validate_training_config
 from sam3_lora.data.bridge import collate_samples
 from sam3_lora.data.dataset import build_dataset
@@ -122,6 +122,12 @@ class TrainingApplication:
         )
         valid_loader = DataLoader(valid, sampler=valid_sampler, shuffle=False, **options)
         model = self.model_factory(config, "cpu").to(device)
+        # Optimizer slots in existing checkpoints follow logical Q/K/V/out order.
+        parameters = (
+            get_lora_parameters(model)
+            if hasattr(model, "sam3_lora_report")
+            else [p for p in model.parameters() if p.requires_grad]
+        )
         if distributed:
             model = torch.nn.parallel.DistributedDataParallel(
                 model,
@@ -131,7 +137,7 @@ class TrainingApplication:
                 ),
             )
         optimizer = torch.optim.AdamW(
-            [p for p in model.parameters() if p.requires_grad],
+            parameters,
             lr=float(t.get("learning_rate", 1e-4)),
             weight_decay=float(t.get("weight_decay", 0.01)),
             betas=(float(t.get("adam_beta1", 0.9)), float(t.get("adam_beta2", 0.999))),

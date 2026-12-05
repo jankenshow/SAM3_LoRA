@@ -21,7 +21,7 @@
 
 ## 7.2 計算せずに確認する
 
-以下は `src/SAM3_LoRA` を作業ディレクトリとする例です。事前のeditable installなしでもソース上から実行できます。
+リポジトリのルートで、第1章で作成した `.venv` を有効にして実行します。
 
 ```sh
 python tools/train_sam3_lora_native.py --help
@@ -40,7 +40,7 @@ python -m tools.train_sam3_lora_native --config configs/base_config.yaml --dry-r
 
 ## 7.3 実際に利用する
 
-以下は計算資源のある実行先で使う例です。今回このPCでは実行していません。
+学習・推論・評価の例では CUDA を使用します。
 
 ```sh
 # 学習

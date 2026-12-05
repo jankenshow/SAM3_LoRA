@@ -6,11 +6,11 @@
 
 差分重みはA/Bだけなので、元のSAM3重みと同じLoRA構造が必要です。マージは `delta_W = (A @ B).T * alpha / rank` を元Linearの重みに加算し、推論時に別のLoRA行列積を行わなくてよい形へ戻す処理です。
 
-明示的なQ/K/V投影へ置換した `nn.MultiheadAttention` は、投影をマージした後、元の融合 `in_proj_weight` を持つ標準MHAへ戻します。ViTの `qkv` LinearはLinearのまま統合します。デバイス・重みdtype・train/eval状態を維持します。推論比較ではeval状態を使います。
+PyTorch と SAM3 の注意層では、選んだ Q/K/V スライスと出力投影に差分を加算して parametrization を外します。ViT の `qkv` は1つの Linear として統合します。出力の state_dict は公式の画像モデルへ `load_state_dict(..., strict=True)` で読み込めます。
 
 ## 6.2 コマンド
 
-以下も元モデル全体を構築・読込する処理です。今回このPCでは行っていません。
+元モデル全体を読み込むため、設定に指定した `weights/sam3.pt` と学習済みの差分重みを用意します。
 
 ```sh
 python -m sam3_lora merge --config configs/base_config.yaml \
