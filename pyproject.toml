@@ -23,7 +23,7 @@ runtime = [
   "triton; platform_system == 'Linux' and platform_machine == 'x86_64'",
 ]
 experiment = ["matplotlib>=3.7", "pandas>=1.5", "submitit>=1.4", "transformers>=4.48"]
-dev = ["ruff>=0.14", "build>=1.2"]
+dev = ["ruff>=0.14", "build>=1.2", "einops>=0.6"]
 
 [project.scripts]
 sam3-lora = "sam3_lora.cli.main:main"

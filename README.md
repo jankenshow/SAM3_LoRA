@@ -1,6 +1,6 @@
 # SAM3 LoRA
 
-SAM3の画像PCSを対象とするLoRA学習・推論・評価プロジェクトです。標準経路を `sam3_lora/` に統一し、旧実装・試作は `expt/`、SAM3本体は `vendor/sam3/` の公式submoduleとして管理しています。
+SAM3 の画像検出器（PCS）と動画 tracker を対象とする LoRA 学習プロジェクトです。既定の学習・推論・評価は画像 PCS 用です。動画のインスタンスマスクで tracker を学習する場合は [tracker の設定例](configs/tracker_lora_config.yaml)と[学習手順](docs/user/03_training.md#tracker-の学習)を参照してください。
 
 **最初に [マニュアル目次](docs/README.md) を読んでください。** データ準備 → 学習 → 推論 → 評価 → マージの順に説明しています。[開発者向け設計](docs/developer/architecture.md)、[旧構成からの移行](docs/developer/migration.md)、[検証内容](docs/developer/testing.md)もあります。
 

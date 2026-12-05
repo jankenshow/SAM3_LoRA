@@ -31,7 +31,19 @@ class AdapterInjector:
     def __init__(self, config: LoRAConfig):
         self.config = config
 
+    @staticmethod
+    def is_tracker(name):
+        return name.split(".", 1)[0] in ("tracker", "inst_interactive_predictor")
+
     def includes_component(self, name):
+        if self.is_tracker(name):
+            path = name.removeprefix("inst_interactive_predictor.model.").removeprefix("tracker.")
+            return (
+                self.config.scope != "detector"
+                and path.split(".", 1)[0] in self.config.tracker_components
+            )
+        if self.config.scope == "tracker":
+            return False
         return all(
             getattr(self.config, flag) or not any(f".{part}." in f".{name}." for part in names)
             for flag, names in COMPONENTS.items()
@@ -61,7 +73,7 @@ class AdapterInjector:
         qkv = ("q_proj", "k_proj", "v_proj")
         attention_outputs = set()
         modules = list(model.named_modules())
-        model.requires_grad_(False)
+        attention_plan = []
         for name, module in modules:
             if not self.includes_component(name):
                 continue
@@ -74,27 +86,41 @@ class AdapterInjector:
             prefix = name + "." if name else ""
             selected = [p for p in qkv if self.includes_linear(prefix + p)]
             output_name = prefix + "out_proj"
-            if not selected and not self.includes_linear(output_name):
+            include_output = self.includes_linear(output_name)
+            if not selected and not include_output:
                 continue
+            attention_plan.append((module, selected, include_output))
+            linears.extend(prefix + proj for proj in selected)
+            attention_outputs.add(output_name)
+            if include_output:
+                linears.append(output_name)
+            attentions.append(name)
+        linear_plan = [
+            (name, module)
+            for name, module in modules
+            if isinstance(module, nn.Linear)
+            and name not in attention_outputs
+            and self.includes_linear(name)
+        ]
+        linears.extend(name for name, _ in linear_plan)
+        if not linears:
+            raise ValueError("No LoRA targets matched; inspect target_modules and component flags")
+        matched = {"tracker" if self.is_tracker(name) else "detector" for name in linears}
+        required = {"tracker", "detector"} if self.config.scope == "both" else {self.config.scope}
+        if required - matched:
+            raise ValueError(f"No LoRA targets matched in {', '.join(sorted(required - matched))}")
+
+        model.requires_grad_(False)
+        for module, selected, include_output in attention_plan:
             if selected:
                 if module.in_proj_weight is None:
                     for proj in selected:
                         self.register(module, proj + "_weight", (proj,), (proj,))
                 else:
                     self.register(module, "in_proj_weight", qkv, selected)
-            linears.extend(prefix + proj for proj in selected)
-            attention_outputs.add(output_name)
-            if self.includes_linear(output_name):
+            if include_output:
                 self.register(module.out_proj, "weight", ("weight",), ("weight",))
-                linears.append(output_name)
-            attentions.append(name)
-        for name, module in modules:
-            if (
-                not isinstance(module, nn.Linear)
-                or name in attention_outputs
-                or not self.includes_linear(name)
-            ):
-                continue
+        for name, module in linear_plan:
             if self.config.dropout and name:
                 # Keep token-wise input dropout for ordinary Linear forwards.
                 wrapped = LoRALinear(
@@ -103,9 +129,6 @@ class AdapterInjector:
                 self.replace(model, name, wrapped.train(module.training))
             else:
                 self.register(module, "weight", ("weight",), ("weight",))
-            linears.append(name)
-        if not linears:
-            raise ValueError("No LoRA targets matched; inspect target_modules and component flags")
         model.sam3_lora_report = InjectionReport(tuple(attentions), tuple(linears))
         LOG.info(
             "Adapted %d projections, including %d attention modules", len(linears), len(attentions)

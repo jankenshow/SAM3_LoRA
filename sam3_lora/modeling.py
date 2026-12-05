@@ -4,6 +4,7 @@ import sys
 from pathlib import Path
 from types import MethodType
 
+from .adapters.config import LoRAConfig
 from .config import PROJECT_ROOT
 
 
@@ -48,6 +49,7 @@ def _vit_mlp_forward(self, x):
 
 
 def build_model(config, device="cpu", *, inference=False):
+    scope = LoRAConfig.from_mapping(config.get("lora", {})).scope
     model_config = config.get("model", {})
     checkpoint = model_config.get("checkpoint_path")
     allow_download = model_config.get("allow_download", False)
@@ -62,14 +64,29 @@ def build_model(config, device="cpu", *, inference=False):
     from sam3.model.vitdet import Mlp
     from sam3.model_builder import build_sam3_image_model
 
-    model = build_sam3_image_model(
-        device=str(device),
-        compile=False,
-        checkpoint_path=checkpoint,
-        load_from_HF=allow_download,
-        eval_mode=inference,
-        bpe_path=model_config.get("bpe_path") or find_bpe_path(sam3.__file__),
-    )
+    bpe = model_config.get("bpe_path") or find_bpe_path(sam3.__file__)
+    if scope == "detector":
+        model = build_sam3_image_model(
+            device=str(device),
+            compile=False,
+            checkpoint_path=checkpoint,
+            load_from_HF=allow_download,
+            eval_mode=inference,
+            bpe_path=bpe,
+        )
+    else:
+        import torch
+        from sam3.model_builder import build_sam3_video_model, download_ckpt_from_hf
+
+        checkpoint = checkpoint or download_ckpt_from_hf()
+        model = build_sam3_video_model(device="cpu", bpe_path=bpe, load_from_HF=False)
+        # The upstream predictor enters a process-wide bf16 context in its constructor.
+        # Restore the caller's precision before loading weights or running our epoch engine.
+        model.tracker.bf16_context.__exit__(None, None, None)
+        state = torch.load(checkpoint, map_location="cpu", weights_only=True)
+        model.load_state_dict(state.get("model", state), strict=True)
+        del state
+        model.to(device).train(not inference)
 
     for module in model.modules():
         if isinstance(module, Mlp):
@@ -78,7 +95,7 @@ def build_model(config, device="cpu", *, inference=False):
 
 
 def build_adapted_model(config, device="cpu", *, inference=False, weights=None):
-    from .adapters import LoRAConfig, apply_lora_to_model, load_lora_weights
+    from .adapters import apply_lora_to_model, load_lora_weights
 
     model = build_model(config, device, inference=inference)
     apply_lora_to_model(model, LoRAConfig.from_mapping(config["lora"], inference=inference))

@@ -26,4 +26,4 @@
 
 SAM3の用語は本マニュアル全体で統一します。Image encoderは画像特徴抽出、Fusion encoderは画像・テキスト・プロンプト特徴の統合、Detector decoderは物体クエリの更新、Presence head／mask headは存在判定／マスク生成を担います。Detectorはそれらを含むPCS側の全体を指し、Fusion encoder単体とは区別します。
 
-このプロジェクトの標準CLIは画像PCSを扱います。動画の状態管理やPVS用Trackerの学習・推論は追加していません。TrackerのSAM系Mask decoderと、PCSのmask headは別です。
+学習時は画像 PCS、動画 tracker、または両方を選択できます。画像 CLI の `infer` と `evaluate` は検出器を使います。追跡時には統合重みを公式の動画モデルへ読み込みます。[学習設定](user/03_training.md#tracker-の学習)・[動画モデルへの読み込み](user/06_merge.md#動画-tracker-の統合)

@@ -42,7 +42,7 @@ class SAM3LossStep:
             normalize_by_valid_object_num=False,
         )
 
-    def __call__(self, model, batch):
+    def __call__(self, model, batch, *, return_tracker_features=False):
         from sam3.model.model_misc import SAM3Output
 
         inputs = move_to_device(batch["input"], self.device)
@@ -64,4 +64,10 @@ class SAM3LossStep:
                             out["presence_logit_dec"] = (
                                 out["presence_logit_dec"].float().clamp(-10, 10)
                             )
-        return self.wrapper(outputs, targets)["core_loss"]
+        loss = self.wrapper(outputs, targets)["core_loss"]
+        if return_tracker_features:
+            from sam3_lora.data.bridge import final_output
+
+            backbone = final_output(outputs)["prev_encoder_out"]["backbone_out"]
+            return loss, backbone["sam2_backbone_out"]
+        return loss

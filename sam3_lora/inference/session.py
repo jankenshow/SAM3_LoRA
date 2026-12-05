@@ -32,6 +32,10 @@ class InferenceSession:
                     raise FileNotFoundError(weights)
                 model = build_adapted_model(config, "cpu", inference=True, weights=weights)
                 merge_lora_linears(model)
+        if hasattr(model, "tracker") and hasattr(model, "detector"):
+            model = model.detector
+            # PCS postprocessing combines the presence score once, after the forward.
+            model.supervise_joint_box_scores = False
         self.model = model.to(self.device).eval()
         if base:
             self.model.requires_grad_(False)

@@ -22,6 +22,29 @@
 
 Text encoderは既定で対象外です。実際に選ばれた名前は `injection.json` に残します。対象ゼロや二重挿入はエラーです。マスク、バッチの向き、注意バイアスは対象の注意層が処理します。
 
+### Tracker の学習
+
+| `lora.scope` | 更新する LoRA | 学習データ・損失 |
+|---|---|---|
+| `detector`（既定） | 上表の設定で選んだ検出器の投影 | 従来の COCO / ODVG 画像と PCS 損失 |
+| `tracker` | tracker 内の投影。共有画像エンコーダも固定 | 同一動画の連続2フレームでマスク伝播を学習 |
+| `both` | 検出器と tracker の投影 | 伝播損失と、後フレームの PCS 損失の和 |
+
+そのまま使える [tracker 用設定](../../configs/tracker_lora_config.yaml)は、メモリ注意と SAM マスクデコーダの Q/K/V・出力投影を学習します。`scope: both` に変更すると、上表の `apply_to_*` で選んだ検出器の層も対象になります。`tracker_components` で指定できるのは、メモリ注意の `transformer`、メモリエンコーダの `maskmem_backbone`、`sam_mask_decoder`、物体ポインタの `obj_ptr_proj` と `obj_ptr_tpos_proj` です。省略すると5つすべてが候補になります。`target_modules` は両方に適用されます。例えばメモリエンコーダの Linear を選ぶには `pwconv1` と `pwconv2` を含めます。
+
+第2章の COCO 配置に従い、`data/train/` と `data/valid/` を**動画単位**で分けます。各 split の `_annotations.coco.json` に以下を用意してください。
+
+- 各画像に整数の `video_id` と `frame_id` を付けます。同じ動画で `frame_id` が1だけ増える2枚を使います。
+- 各物体にフレームをまたいで共通の整数 `track_id` と `segmentation` を付けます。COCO の注釈 `id` は個々の注釈に固有です。各フレームに見える対象はすべて注釈してください。
+- 1サンプルは「前フレームの1物体とその次のフレーム」です。前フレームの正解マスクを tracker のメモリに入れ、次のフレームではプロンプトを追加せず、マスク（BCE・Dice）、候補の IoU、物体の有無を学習します。同じ ID が次のフレームに無ければ空マスクを教師にします。crowd 注釈により消失を判定できない組は除外します。
+
+```sh
+python -m sam3_lora train --config configs/tracker_lora_config.yaml --dry-run
+python -m sam3_lora train --config configs/tracker_lora_config.yaml --device cuda
+```
+
+公式 SAM3 の検出器と tracker を含む `weights/sam3.pt` を使用します。学習解像度は 1008 です。`injection.json` の `tracker.` と `detector.` から実際の対象層を確認できます。保存・再開の手順は下記と共通です。動画での利用方法は[第6章](06_merge.md#動画-tracker-の統合)を参照してください。
+
 ## 3.2 設定を確認する
 
 ```sh

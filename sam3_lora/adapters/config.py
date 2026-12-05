@@ -3,6 +3,14 @@
 import math
 from dataclasses import asdict, dataclass
 
+TRACKER_COMPONENTS = (
+    "transformer",
+    "maskmem_backbone",
+    "sam_mask_decoder",
+    "obj_ptr_proj",
+    "obj_ptr_tpos_proj",
+)
+
 
 @dataclass
 class LoRAConfig:
@@ -30,8 +38,19 @@ class LoRAConfig:
     apply_to_detr_decoder: bool = True
     apply_to_mask_decoder: bool = False
     apply_to_scoring_head: bool = True  # Older configs implicitly included this head.
+    scope: str = "detector"
+    tracker_components: tuple[str, ...] = TRACKER_COMPONENTS
 
     def __post_init__(self):
+        if self.scope not in ("detector", "tracker", "both"):
+            raise ValueError("lora.scope must be detector, tracker or both")
+        if (
+            not isinstance(self.tracker_components, (tuple, list))
+            or not self.tracker_components
+            or any(c not in TRACKER_COMPONENTS for c in self.tracker_components)
+        ):
+            raise ValueError(f"lora.tracker_components must select from {TRACKER_COMPONENTS}")
+        self.tracker_components = tuple(self.tracker_components)
         if not isinstance(self.rank, int) or isinstance(self.rank, bool) or self.rank <= 0:
             raise ValueError("lora.rank must be a positive integer")
         if not math.isfinite(self.alpha) or self.alpha <= 0:

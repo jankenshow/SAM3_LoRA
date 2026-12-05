@@ -19,6 +19,7 @@ python -m unittest discover -s tests -v
 | test_adapters.py | 初期差分ゼロでの同等性、非ゼロのLoRA勾配、凍結、融合QKV投影、MHAのmask・causal・cross attention、マージの出力・キー・dtype、厳密checkpoint |
 | test_data.py | 非連番ID、座標、COCO/ODVG同等性、マスクRLE/polygon、sidecar・負例、不正データ、元データを保つ分割、クラス維持変換、RefCOCOのsymlink配置 |
 | test_training.py | 勾配蓄積の端数を含む手計算との一致、検証の非更新、保存・optimizer/scheduler再開、非有限値、重複のないvalid sampler、toyモデルでのワークフロー |
+| test_tracker.py | 動画と個体 ID によるフレーム対、消失、対象の分離、公式の RoPE 注意・SAM マスクデコーダでの LoRA 勾配、再読込・マージの同等性 |
 | test_postprocess.py | Presence・NMS・空予測・元画像座標・COCO単位・GT要求・可視化 |
 | test_evaluation.py | 完全予測と予測ゼロのCOCO AP、人工出力での評価結果・負例FPR保存 |
 | test_runtime_boundary.py | 公式collatorとの契約、負例のみのbatch、最終出力container、toy出力でのInferenceSession、重み不足時の事前停止、submodule未初期化時のエラー、source/wheelのBPE探索 |
@@ -61,3 +62,5 @@ CUDA 環境では、[第1章](../user/01_setup.md)に従って runtime 依存と
 ```sh
 SAM3_CHECKPOINT=weights/sam3.pt python -m unittest tests.test_sam3_integration -v
 ```
+
+同じコマンドで動画 tracker の統合テストも実行します。人工動画の train/valid split を生成し、公式モデルのメモリ注意と SAM マスクデコーダの差分が更新され、保存されることを検査します。

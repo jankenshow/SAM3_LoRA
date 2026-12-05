@@ -3,6 +3,7 @@
 import os
 import tempfile
 import unittest
+from pathlib import Path
 
 import torch
 
@@ -13,7 +14,8 @@ from sam3_lora.data.dataset import COCOSegmentDataset
 from sam3_lora.modeling import build_adapted_model
 from sam3_lora.training.engine import EpochEngine
 from sam3_lora.training.losses import SAM3LossStep
-from tests.helpers import make_coco
+from sam3_lora.training.runner import TrainingApplication
+from tests.helpers import make_coco, make_video_coco
 
 
 @unittest.skipUnless(
@@ -21,6 +23,31 @@ from tests.helpers import make_coco
     "requires CUDA and a local SAM3_CHECKPOINT",
 )
 class SAM3IntegrationTests(unittest.TestCase):
+    def test_real_tracker_update_and_validation(self):
+        config = load_config(PROJECT_ROOT / "configs/tracker_lora_config.yaml")
+        config["model"]["checkpoint_path"] = os.environ["SAM3_CHECKPOINT"]
+        with tempfile.TemporaryDirectory() as folder:
+            root = Path(folder)
+            for split in ("train", "valid"):
+                make_video_coco(root / split)
+            config["training"].update(data_dir=folder, num_epochs=1)
+            for scope in ("tracker", "both"):
+                with self.subTest(scope=scope):
+                    config["lora"].update(scope=scope, apply_to_vision_encoder=False)
+                    output = root / scope
+                    config["output"]["output_dir"] = str(output)
+                    result = TrainingApplication(config).run("cuda")
+                    self.assertEqual(result["optimizer_steps"], 2)
+                    state = torch.load(
+                        output / "best_lora_weights.pt", map_location="cpu", weights_only=True
+                    )
+                    updated = [k for k, v in state.items() if k.endswith("lora_B") and v.any()]
+                    for part in ("tracker.transformer.", "tracker.sam_mask_decoder."):
+                        self.assertTrue(any(k.startswith(part) for k in updated), part)
+                    self.assertEqual(
+                        any(k.startswith("detector.") for k in updated), scope == "both"
+                    )
+
     def test_real_decoder_update_and_validation(self):
         torch.manual_seed(42)
         config = load_config(PROJECT_ROOT / "configs/minimal_lora_config.yaml")

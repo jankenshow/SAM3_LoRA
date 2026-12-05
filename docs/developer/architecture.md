@@ -33,6 +33,8 @@ adapters と data/records・prompts・transforms は SAM3 に依存しない
 | data/bridge | Sampleから公式Datapoint／collatorへの接続、最終出力の取得 |
 | training/EpochEngine | モデル非依存の勾配蓄積・AMP・更新・検証 |
 | training/SAM3LossStep | SAM3固有のmatcher・損失・補助出力 |
+| data/TrackingPairs | COCO の動画内で連続フレームと同じ track_id の物体を対応付け |
+| training/TrackerTrainingObjective | 前フレームのマスクからメモリを作り、次フレームのマスク・IoU・可視性を教師に学習。共同学習時は検出器の画像特徴を再利用 |
 | training/TrainingApplication | seed、DataLoader、分散、保存、early stoppingの進行 |
 | inference/InferenceSession | モデルの保持、画像入力、クエリごとの予測 |
 | inference/postprocess | Presence、閾値、マスクNMS、出力座標変換 |
